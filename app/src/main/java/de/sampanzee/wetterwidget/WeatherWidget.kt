@@ -108,9 +108,12 @@ object WidgetUi {
 
         for (id in ids) {
             val opts = mgr.getAppWidgetOptions(id)
-            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 340
+            val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            val maxW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+            val wDp = maxOf(minW, maxW).takeIf { it > 0 } ?: 360
             val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: 190
             val chartDp = (hDp - 88).coerceIn(64, 120)
+            val look = Mood.of(w?.nowIcon, w?.lat ?: 52.37, w?.lon ?: 9.73, now)
 
             val rv = RemoteViews(ctx.packageName, R.layout.widget)
             if (w != null) {
@@ -130,7 +133,8 @@ object WidgetUi {
             }
             if (radar != null) rv.setImageViewBitmap(R.id.radar, radar)
 
-            val chart = Chart.render(ctx, (wDp * d).roundToInt(), (chartDp * d).roundToInt(), w, now)
+            rv.setImageViewBitmap(R.id.bg, Mood.background(ctx, (wDp * d).roundToInt(), (hDp * d).roundToInt(), look))
+            val chart = Chart.render(ctx, (wDp * d).roundToInt(), (chartDp * d).roundToInt(), w, now, look)
             rv.setImageViewBitmap(R.id.chart, chart)
             if (Build.VERSION.SDK_INT >= 31) rv.setViewLayoutHeight(R.id.chart, chartDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
 

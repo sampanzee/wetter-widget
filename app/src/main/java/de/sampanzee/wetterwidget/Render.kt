@@ -127,18 +127,22 @@ object Radar {
 object Chart {
     private val BAND = Color.argb(26, 255, 255, 255)
     private val GRID = Color.argb(64, 201, 209, 230)
-    private val RAIN = Color.rgb(0x8B, 0xE6, 0xEE)
+    private val RAIN = Color.argb(190, 0x8B, 0xE6, 0xEE)
     private val LABEL = Color.rgb(0xD5, 0xDC, 0xEE)
     private val AXIS = Color.rgb(0x8E, 0x98, 0xB4)
 
-    fun render(ctx: Context, w: Int, h: Int, weather: Weather?, now: Long): Bitmap {
+    fun render(ctx: Context, w: Int, h: Int, weather: Weather?, now: Long, look: Look): Bitmap {
         val d = ctx.resources.displayMetrics.density
         val bmp = Bitmap.createBitmap(max(w, 10), max(h, 10), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        // Weicher Übergang: oben durchsichtig, nach unten dunkler
+        // Weicher Übergang: oben durchsichtig, nach unten in den Grundton
+        val base = Mood.mix(look.bottom, Color.rgb(0x0E, 0x13, 0x26), 0.35f)
+        val r = Color.red(base)
+        val gr = Color.green(base)
+        val bl = Color.blue(base)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply {
             shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-                intArrayOf(Color.argb(0, 14, 19, 38), Color.argb(170, 14, 19, 38), Color.argb(215, 14, 19, 38)),
+                intArrayOf(Color.argb(0, r, gr, bl), Color.argb(165, r, gr, bl), Color.argb(210, r, gr, bl)),
                 floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP)
         })
 
@@ -214,27 +218,35 @@ object Chart {
         }
 
         // Temperaturkurve: weiches Band und Linie
+        // Glatte Kurve (Catmull-Rom) statt Stufen zwischen den Stundenwerten
         val pts = hours.map { x(it.t) to y(it.temp) }
         val path = Path()
         path.moveTo(pts[0].first, pts[0].second)
-        for (i in 1 until pts.size) {
-            val (x0, y0) = pts[i - 1]
-            val (x1, y1) = pts[i]
-            val mx = (x0 + x1) / 2
-            path.cubicTo(mx, y0, mx, y1, x1, y1)
+        for (i in 0 until pts.size - 1) {
+            val p0 = pts[max(i - 1, 0)]
+            val p1 = pts[i]
+            val p2 = pts[i + 1]
+            val p3 = pts[min(i + 2, pts.size - 1)]
+            path.cubicTo(
+                p1.first + (p2.first - p0.first) / 6f, p1.second + (p2.second - p0.second) / 6f,
+                p2.first - (p3.first - p1.first) / 6f, p2.second - (p3.second - p1.second) / 6f,
+                p2.first, p2.second,
+            )
         }
+        // Farbe nach Temperatur: von unten (kalt) nach oben (warm)
+        val steps = 8
+        val cols = IntArray(steps + 1) { Mood.tempColor(lo + (hi - lo) * it / steps) }
+        val pos = FloatArray(steps + 1) { it / steps.toFloat() }
         c.save()
         c.clipRect(pl, 0f, pr, pb)
         c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 14 * d; strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND; color = Color.argb(40, 201, 209, 230)
+            style = Paint.Style.STROKE; strokeWidth = 10 * d; strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND; color = Color.argb(26, 220, 228, 245)
         })
         c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            shader = LinearGradient(pl, 0f, pr, 0f,
-                intArrayOf(Color.rgb(0x5F, 0xCB, 0x5A), Color.rgb(0x9B, 0xDB, 0x4E), Color.rgb(0xE4, 0xE6, 0x5A)),
-                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            style = Paint.Style.STROKE; strokeWidth = 2.4f * d; strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND; alpha = 215
+            shader = LinearGradient(0f, y(lo), 0f, y(hi), cols, pos, Shader.TileMode.CLAMP)
         })
         c.restore()
 
@@ -247,8 +259,8 @@ object Chart {
             else -> hours.first().temp
         }
         val dotX = max(pl + 8 * d, x(now))
-        c.drawCircle(dotX, y(nowTemp), 7.5f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 14, 19, 38) })
-        c.drawCircle(dotX, y(nowTemp), 5.5f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xF6, 0xDA, 0x6F) })
+        c.drawCircle(dotX, y(nowTemp), 6.5f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.bottom })
+        c.drawCircle(dotX, y(nowTemp), 4.5f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Mood.tempColor(nowTemp) })
 
         // Zeiten unten
         val ty = h - 6 * d
