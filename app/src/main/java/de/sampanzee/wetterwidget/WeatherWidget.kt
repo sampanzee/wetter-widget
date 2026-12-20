@@ -109,8 +109,8 @@ object WidgetUi {
         for (id in ids) {
             val opts = mgr.getAppWidgetOptions(id)
             val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 340
-            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: 260
-            val chartDp = if (hDp < 210) 84 else 104
+            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: 190
+            val chartDp = (hDp - 88).coerceIn(64, 120)
 
             val rv = RemoteViews(ctx.packageName, R.layout.widget)
             if (w != null) {
@@ -144,9 +144,20 @@ object WidgetUi {
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
     private fun alarms(ctx: Context): PendingIntent {
-        val i = Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pm = ctx.packageManager
+        val show = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+        val i = when {
+            pm.getLaunchIntentForPackage(SAMSUNG_CLOCK) != null -> show.setPackage(SAMSUNG_CLOCK).takeIf { it.resolveActivity(pm) != null }
+                ?: pm.getLaunchIntentForPackage(SAMSUNG_CLOCK)!!
+            show.resolveActivity(pm) != null -> show
+            else -> pm.getLaunchIntentForPackage(GOOGLE_CLOCK) ?: show
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(ctx, 1, i, FLAGS)
     }
+
+    private const val SAMSUNG_CLOCK = "com.sec.android.app.clockpackage"
+    private const val GOOGLE_CLOCK = "com.google.android.deskclock"
 
     private fun dwd(ctx: Context): PendingIntent {
         val i = ctx.packageManager.getLaunchIntentForPackage(DWD)

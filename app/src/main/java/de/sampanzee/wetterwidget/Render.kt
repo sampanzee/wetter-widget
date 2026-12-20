@@ -27,8 +27,9 @@ import kotlin.math.sin
 object Radar {
     const val W = 900
     const val H = 480
-    private const val Z = 6
-    private const val TILE = 512.0
+    private const val Z = 7
+    private const val TILE = 256.0
+    private const val ESRI = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas"
     private const val R = 6378137.0
     private const val CX = 0.68
 
@@ -54,24 +55,29 @@ object Radar {
         val c = Canvas(bmp)
         c.drawColor(Color.rgb(0xEE, 0xF0, 0xEA))
 
-        // Helle Grundkarte (OpenStreetMap / CARTO Positron)
+        // Helle Grundkarte (Esri Light Gray), Grenzen und Ortsnamen darüber
         val tiles = 1 shl Z
         var loaded = 0
-        for (tx in floor(left / TILE).toInt()..floor((left + W) / TILE).toInt()) {
-            for (ty in floor(top / TILE).toInt()..floor((top + H) / TILE).toInt()) {
-                if (ty < 0 || ty >= tiles) continue
-                val wx = ((tx % tiles) + tiles) % tiles
-                try {
-                    val bytes = Net.get("https://basemaps.cartocdn.com/light_all/$Z/$wx/$ty@2x.png")
-                    val t = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-                    c.drawBitmap(t, (tx * TILE - left).toFloat(), (ty * TILE - top).toFloat(), null)
-                    t.recycle()
-                    loaded++
-                } catch (e: Exception) {
-                    // Kachel fehlt, heller Grund bleibt
+        fun layer(name: String): Int {
+            var ok = 0
+            for (tx in floor(left / TILE).toInt()..floor((left + W) / TILE).toInt()) {
+                for (ty in floor(top / TILE).toInt()..floor((top + H) / TILE).toInt()) {
+                    if (ty < 0 || ty >= tiles) continue
+                    val wx = ((tx % tiles) + tiles) % tiles
+                    try {
+                        val bytes = Net.get("$ESRI/$name/MapServer/tile/$Z/$ty/$wx")
+                        val t = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                        c.drawBitmap(t, (tx * TILE - left).toFloat(), (ty * TILE - top).toFloat(), null)
+                        t.recycle()
+                        ok++
+                    } catch (e: Exception) {
+                        // Kachel fehlt, heller Grund bleibt
+                    }
                 }
             }
+            return ok
         }
+        loaded += layer("World_Light_Gray_Base")
 
         // DWD-Niederschlagsradar, gleicher Ausschnitt
         fun mx(px: Double) = px / n * 2 * PI * R - PI * R
@@ -92,6 +98,7 @@ object Radar {
         } catch (e: Exception) {
             // ohne Radar weiter
         }
+        loaded += layer("World_Light_Gray_Reference")
         if (loaded == 0 && !radarOk) throw java.io.IOException("Karte nicht erreichbar")
 
         // Standort
@@ -103,15 +110,15 @@ object Radar {
         })
 
         // Quellenangabe
-        c.drawText("© OpenStreetMap © CARTO · Radar: DWD", W - 12f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawText("Karte: Esri, HERE, Garmin, © OpenStreetMap · Radar: DWD", W - 12f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(170, 60, 66, 80); textSize = 15f; textAlign = Paint.Align.RIGHT
         })
 
         // Weich nach links und unten ausblenden
         val fade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
-        fade.shader = LinearGradient(W * 0.12f, 0f, W * 0.55f, 0f, Color.argb(0, 0, 0, 0), Color.argb(255, 0, 0, 0), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fade)
-        fade.shader = LinearGradient(0f, H * 0.78f, 0f, H.toFloat(), Color.argb(255, 0, 0, 0), Color.argb(60, 0, 0, 0), Shader.TileMode.CLAMP)
+        fade.shader = LinearGradient(W * 0.10f, 0f, W * 0.62f, 0f,
+            intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(90, 0, 0, 0), Color.argb(235, 0, 0, 0)),
+            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fade)
         return bmp
     }
@@ -128,7 +135,12 @@ object Chart {
         val d = ctx.resources.displayMetrics.density
         val bmp = Bitmap.createBitmap(max(w, 10), max(h, 10), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(Color.argb(150, 14, 19, 38))
+        // Weicher Übergang: oben durchsichtig, nach unten dunkler
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply {
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
+                intArrayOf(Color.argb(0, 14, 19, 38), Color.argb(170, 14, 19, 38), Color.argb(215, 14, 19, 38)),
+                floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP)
+        })
 
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = LABEL; textSize = 12 * d }
         val start = now
@@ -137,7 +149,7 @@ object Chart {
 
         val pl = 0f
         val pr = w - 30 * d
-        val pt = 10 * d
+        val pt = h * 0.30f
         val pb = h - 22 * d
         val pw = pr - pl
         val ph = pb - pt
@@ -153,7 +165,7 @@ object Chart {
             val a = max(pl, x(m.toInstant().toEpochMilli()))
             val next = m.plusHours(6)
             val b = min(pr, x(next.toInstant().toEpochMilli()))
-            if ((m.hour / 6) % 2 == 0 && b > a) c.drawRect(a, 0f, b, pb, bandPaint)
+            if ((m.hour / 6) % 2 == 0 && b > a) c.drawRect(a, pt, b, pb, bandPaint)
             if (next.toInstant().toEpochMilli() < end) ticks.add(next)
             m = next
         }
