@@ -160,6 +160,8 @@ object WidgetUi {
                 rv.setTextViewText(R.id.cond, if (err != null) "Laden fehlgeschlagen" else "Lädt …")
             }
             if (radar != null) rv.setImageViewBitmap(R.id.radar, radar)
+            rv.setTextViewText(R.id.radarTime, Radar.lastLabel)
+            rv.setViewVisibility(R.id.radarTime, if (radar != null && Radar.lastLabel.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE)
 
             rv.setImageViewBitmap(R.id.bg, Mood.background(ctx, (wDp * d).roundToInt(), (hDp * d).roundToInt(), look))
             val chart = Chart.render(ctx, (wDp * d).roundToInt(), (chartDp * d).roundToInt(), w, now, look)

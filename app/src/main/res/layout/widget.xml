@@ -20,6 +20,38 @@
         android:contentDescription="Regenradar, öffnet WarnWetter"
         android:scaleType="centerCrop" />
 
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:gravity="end"
+        android:orientation="vertical"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp">
+
+        <TextView
+            android:id="@+id/radarTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/pill"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="2dp"
+            android:text=""
+            android:textColor="#2A3348"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="DWD · Esri, HERE, Garmin, © OSM"
+            android:textColor="#995A6275"
+            android:textSize="8sp" />
+    </LinearLayout>
+
     <ImageView
         android:id="@+id/chart"
         android:layout_width="match_parent"

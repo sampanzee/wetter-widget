@@ -299,20 +299,24 @@ object Radar {
             style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.rgb(0x1B, 0x2A, 0x55)
         })
 
-        val meta = try { JSONObject(metaFile(ctx).readText()) } catch (e: Exception) { JSONObject() }
-        val time = frame?.let {
-            val hm = DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(it.first).atZone(ZONE))
-            if (it.first > meta.optLong("fetched", 0)) "Prognose $hm" else hm
-        } ?: "kein Radar"
-        c.drawText("Radar DWD $time · Karte: Esri, HERE, Garmin, © OSM", W - 12f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(170, 60, 66, 80); textSize = 15f; textAlign = Paint.Align.RIGHT
-        })
 
         val fade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
         fade.shader = LinearGradient(W * 0.10f, 0f, W * 0.62f, 0f,
             intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(90, 0, 0, 0), Color.argb(235, 0, 0, 0)),
             floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fade)
+        lastLabel = label(ctx, frame?.first)
         return bmp
+    }
+
+    /** Beschriftung des gezeigten Radarbilds, z. B. „Radar 10:25“ oder „Prognose 10:40“. */
+    @Volatile var lastLabel: String = ""
+        private set
+
+    private fun label(ctx: Context, t: Long?): String {
+        if (t == null) return "kein Radar"
+        val meta = try { JSONObject(metaFile(ctx).readText()) } catch (e: Exception) { JSONObject() }
+        val hm = DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(t).atZone(ZONE))
+        return if (t > meta.optLong("fetched", 0)) "Prognose $hm" else "Radar $hm"
     }
 }
