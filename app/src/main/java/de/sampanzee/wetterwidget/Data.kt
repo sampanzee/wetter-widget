@@ -147,7 +147,7 @@ object Repo {
         val w = Weather(lat, lon, place, nowTemp, nowIcon, hours.filter { it.t > now - 3 * 3600_000L }, now, feel)
 
         try {
-            Radar.renderAndSave(ctx, lat, lon)
+            Radar.refresh(ctx, lat, lon)
         } catch (e: Exception) {
             // altes Radarbild bleibt
         }

@@ -1,5 +1,6 @@
 package de.sampanzee.wetterwidget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -45,6 +46,7 @@ class WeatherWidget : AppWidgetProvider() {
 
     override fun onDisabled(ctx: Context) {
         WorkManager.getInstance(ctx).cancelUniqueWork(Sched.PERIODIC)
+        Sched.stopTicks(ctx)
     }
 
     override fun onAppWidgetOptionsChanged(ctx: Context, mgr: AppWidgetManager, id: Int, options: Bundle) {
@@ -54,10 +56,18 @@ class WeatherWidget : AppWidgetProvider() {
     override fun onReceive(ctx: Context, intent: Intent) {
         super.onReceive(ctx, intent)
         if (intent.action == ACTION_REFRESH) Sched.now(ctx)
+        if (intent.action == ACTION_TICK) {
+            // Nur das passende Radarbild und den Jetzt-Punkt neu zeichnen, ohne Internet
+            val pending = goAsync()
+            Thread {
+                try { WidgetUi.updateAll(ctx) } catch (e: Exception) { } finally { pending.finish() }
+            }.start()
+        }
     }
 
     companion object {
         const val ACTION_REFRESH = "de.sampanzee.wetterwidget.REFRESH"
+        const val ACTION_TICK = "de.sampanzee.wetterwidget.TICK"
     }
 }
 
@@ -81,7 +91,26 @@ object Sched {
     private const val NOW = "wetter-now"
     private val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
+    private const val TICK_MS = 5 * 60_000L
+
+    private fun tickIntent(ctx: Context): PendingIntent {
+        val i = Intent(ctx, WeatherWidget::class.java).setAction(WeatherWidget.ACTION_TICK)
+        return PendingIntent.getBroadcast(ctx, 4, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** Alle 5 Minuten das Radarbild weiterschalten. RTC weckt das Handy nicht auf:
+     *  bei ausgeschaltetem Bildschirm passiert nichts, beim Einschalten wird nachgeholt. */
+    fun startTicks(ctx: Context) {
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+        am.setInexactRepeating(AlarmManager.RTC, System.currentTimeMillis() + TICK_MS, TICK_MS, tickIntent(ctx))
+    }
+
+    fun stopTicks(ctx: Context) {
+        ctx.getSystemService(AlarmManager::class.java)?.cancel(tickIntent(ctx))
+    }
+
     fun schedule(ctx: Context) {
+        startTicks(ctx)
         val req = PeriodicWorkRequestBuilder<UpdateWorker>(30, TimeUnit.MINUTES).setConstraints(net).build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req)
     }
@@ -101,9 +130,8 @@ object WidgetUi {
         if (ids.isEmpty()) return
         val w = Store.load(ctx)
         val err = Store.error(ctx)
-        val radarFile = Radar.file(ctx)
-        val radar = if (radarFile.exists()) BitmapFactory.decodeFile(radarFile.path) else null
         val now = System.currentTimeMillis()
+        val radar = try { Radar.compose(ctx, now) } catch (e: Exception) { null }
         val d = ctx.resources.displayMetrics.density
 
         for (id in ids) {
