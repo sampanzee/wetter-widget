@@ -112,19 +112,19 @@ object WidgetUi {
             val maxW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
             val wDp = maxOf(minW, maxW).takeIf { it > 0 } ?: 360
             val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: 190
-            val chartDp = (hDp - 88).coerceIn(64, 120)
+            val chartDp = (hDp - 100).coerceIn(60, 120)
             val look = Mood.of(w?.nowIcon, w?.lat ?: 52.37, w?.lon ?: 9.73, now)
 
             val rv = RemoteViews(ctx.packageName, R.layout.widget)
             if (w != null) {
                 rv.setTextViewText(R.id.place, w.place)
-                rv.setTextViewText(R.id.temp, "${w.nowTemp.roundToInt()}°C")
+                rv.setTextViewText(R.id.temp, "${w.nowFeel.roundToInt()}°C")
                 rv.setImageViewResource(R.id.icon, Repo.iconRes(w.nowIcon))
                 val today = w.hours.filter { java.time.ZonedDateTime.ofInstant(Instant.ofEpochMilli(it.t), ZONE).toLocalDate() == java.time.LocalDate.now(ZONE) }
                 val range = if (today.isNotEmpty()) " · ${today.maxOf { it.temp }.roundToInt()}° / ${today.minOf { it.temp }.roundToInt()}°" else ""
                 val stale = now - w.fetched > 2 * 3600_000L
                 val cond = if (stale) "Stand " + DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(w.fetched).atZone(ZONE))
-                else Repo.word(w.nowIcon) + range
+                else "gefühlt$range"
                 rv.setTextViewText(R.id.cond, cond)
             } else {
                 rv.setTextViewText(R.id.place, "Standort")

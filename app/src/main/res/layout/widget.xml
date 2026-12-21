@@ -43,8 +43,8 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="13dp"
-                android:layout_height="13dp"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
                 android:src="@drawable/ic_pin" />
 
             <TextView
@@ -58,7 +58,7 @@
                 android:shadowRadius="4"
                 android:text="Standort"
                 android:textColor="#C9D1E6"
-                android:textSize="14sp" />
+                android:textSize="17.5sp" />
         </LinearLayout>
 
         <TextClock
@@ -71,7 +71,7 @@
             android:shadowColor="#99000000"
             android:shadowRadius="6"
             android:textColor="#FFFFFF"
-            android:textSize="46sp"
+            android:textSize="57.5sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -83,34 +83,34 @@
 
             <ImageView
                 android:id="@+id/icon"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="25dp"
+                android:layout_height="25dp"
                 android:src="@drawable/ic_cloud" />
 
             <TextView
                 android:id="@+id/temp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="7dp"
+                android:layout_marginStart="11dp"
                 android:shadowColor="#99000000"
                 android:shadowRadius="4"
                 android:text="–"
                 android:textColor="#FFFFFF"
-                android:textSize="20sp"
+                android:textSize="25sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/cond"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="9dp"
+                android:layout_marginStart="11dp"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:shadowColor="#99000000"
                 android:shadowRadius="4"
                 android:text="Lädt …"
                 android:textColor="#C9D1E6"
-                android:textSize="14sp" />
+                android:textSize="17.5sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

@@ -24,13 +24,14 @@ data class Weather(
     val nowIcon: String,
     val hours: List<Hour>,
     val fetched: Long,
+    val nowFeel: Double = nowTemp,
 ) {
     fun toJson(): String {
         val arr = JSONArray()
         for (h in hours) arr.put(JSONObject().put("t", h.t).put("temp", h.temp).put("rain", h.rain).put("icon", h.icon))
         return JSONObject()
             .put("lat", lat).put("lon", lon).put("place", place)
-            .put("nowTemp", nowTemp).put("nowIcon", nowIcon)
+            .put("nowTemp", nowTemp).put("nowIcon", nowIcon).put("nowFeel", nowFeel)
             .put("fetched", fetched).put("hours", arr).toString()
     }
 
@@ -45,6 +46,7 @@ data class Weather(
             return Weather(
                 o.getDouble("lat"), o.getDouble("lon"), o.getString("place"),
                 o.getDouble("nowTemp"), o.getString("nowIcon"), hours, o.getLong("fetched"),
+                o.optDouble("nowFeel", o.getDouble("nowTemp")),
             )
         }
     }
@@ -103,9 +105,17 @@ object Repo {
         val hoursJson = JSONObject(String(Net.get("https://api.brightsky.dev/weather?$q&date=$today&last_date=${today.plusDays(2)}")))
         val arr = hoursJson.getJSONArray("weather")
         val hours = ArrayList<Hour>()
+        val nowMs = System.currentTimeMillis()
+        var humidity = Double.NaN
+        var windKmh = Double.NaN
         for (i in 0 until arr.length()) {
             val h = arr.getJSONObject(i)
             if (h.isNull("temperature")) continue
+            val ts = OffsetDateTime.parse(h.getString("timestamp")).toInstant().toEpochMilli()
+            if (ts <= nowMs) {
+                if (!h.isNull("relative_humidity")) humidity = h.getDouble("relative_humidity")
+                if (!h.isNull("wind_speed")) windKmh = h.getDouble("wind_speed")
+            }
             hours.add(
                 Hour(
                     OffsetDateTime.parse(h.getString("timestamp")).toInstant().toEpochMilli(),
@@ -125,11 +135,16 @@ object Repo {
             val cur = JSONObject(String(Net.get("https://api.brightsky.dev/current_weather?$q"))).getJSONObject("weather")
             if (!cur.isNull("temperature")) nowTemp = cur.getDouble("temperature")
             nowIcon = cur.str("icon", nowIcon)
+            if (!cur.isNull("relative_humidity")) humidity = cur.getDouble("relative_humidity")
+            for (k in listOf("wind_speed_10", "wind_speed_30", "wind_speed_60")) {
+                if (cur.has(k) && !cur.isNull(k)) { windKmh = cur.getDouble(k); break }
+            }
         } catch (e: Exception) {
             // Stundenwert reicht
         }
 
-        val w = Weather(lat, lon, place, nowTemp, nowIcon, hours.filter { it.t > now - 3 * 3600_000L }, now)
+        val feel = feelsLike(nowTemp, humidity, windKmh)
+        val w = Weather(lat, lon, place, nowTemp, nowIcon, hours.filter { it.t > now - 3 * 3600_000L }, now, feel)
 
         try {
             Radar.renderAndSave(ctx, lat, lon)
@@ -137,6 +152,15 @@ object Repo {
             // altes Radarbild bleibt
         }
         Store.save(ctx, w)
+    }
+
+    /** Gefühlte Temperatur nach Steadman (Luftfeuchte und Wind), wie sie viele Wetterdienste nutzen. */
+    fun feelsLike(t: Double, rh: Double, windKmh: Double): Double {
+        if (rh.isNaN() && windKmh.isNaN()) return t
+        val ws = if (windKmh.isNaN()) 0.0 else windKmh / 3.6
+        val e = if (rh.isNaN()) 0.0 else rh / 100.0 * 6.105 * kotlin.math.exp(17.27 * t / (237.7 + t))
+        val dry = if (rh.isNaN()) 0.33 * 6.105 * kotlin.math.exp(17.27 * t / (237.7 + t)) * 0.7 else 0.0
+        return t + 0.33 * e + dry - 0.70 * ws - 4.0
     }
 
     @Suppress("DEPRECATION")
