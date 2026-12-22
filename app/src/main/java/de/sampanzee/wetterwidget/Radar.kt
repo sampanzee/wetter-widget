@@ -235,13 +235,13 @@ object Radar {
         val mmh = v * 0.12
         return when {
             mmh < 0.1 -> 0
-            mmh < 0.5 -> Color.argb(150, 0xA6, 0xEC, 0xF2)
-            mmh < 1.0 -> Color.argb(190, 0x6C, 0xD6, 0xE4)
-            mmh < 2.0 -> Color.argb(215, 0x5C, 0xC0, 0x6C)
-            mmh < 5.0 -> Color.argb(230, 0x2E, 0x9A, 0x40)
-            mmh < 10.0 -> Color.argb(235, 0xE9, 0xD8, 0x3E)
-            mmh < 20.0 -> Color.argb(240, 0xF0, 0x9C, 0x36)
-            mmh < 50.0 -> Color.argb(245, 0xDE, 0x44, 0x38)
+            mmh < 0.5 -> Color.argb(190, 0x86, 0xDC, 0xEC)
+            mmh < 1.0 -> Color.argb(215, 0x4C, 0xC4, 0xDC)
+            mmh < 2.0 -> Color.argb(232, 0x46, 0xB4, 0x5E)
+            mmh < 5.0 -> Color.argb(242, 0x24, 0x92, 0x3A)
+            mmh < 10.0 -> Color.argb(246, 0xE6, 0xD0, 0x30)
+            mmh < 20.0 -> Color.argb(248, 0xEE, 0x92, 0x2E)
+            mmh < 50.0 -> Color.argb(250, 0xD8, 0x3A, 0x2E)
             else -> Color.argb(250, 0xB8, 0x3C, 0xC2)
         }
     }
@@ -310,11 +310,13 @@ object Radar {
     }
 
     /** Beschriftung des gezeigten Radarbilds, z. B. „Radar 10:25“ oder „Prognose 10:40“. */
+    const val NO_RADAR = "Kein aktuelles Radar"
+
     @Volatile var lastLabel: String = ""
         private set
 
     private fun label(ctx: Context, t: Long?): String {
-        if (t == null) return "kein Radar"
+        if (t == null) return NO_RADAR
         val meta = try { JSONObject(metaFile(ctx).readText()) } catch (e: Exception) { JSONObject() }
         val hm = DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(t).atZone(ZONE))
         return if (t > meta.optLong("fetched", 0)) "Prognose $hm" else "Radar $hm"
