@@ -84,6 +84,14 @@ object Store {
     fun saveError(ctx: Context, msg: String?) = prefs(ctx).edit().putString("error", msg ?: "Fehler").apply()
 
     fun error(ctx: Context): String? = prefs(ctx).getString("error", null)
+
+    const val RADAR_APP = "radarApp"
+    const val CLOCK_APP = "clockApp"
+
+    /** Gewählte App (Paketname) oder null für die Voreinstellung. */
+    fun app(ctx: Context, key: String): String? = prefs(ctx).getString(key, null)
+
+    fun setApp(ctx: Context, key: String, pkg: String?) = prefs(ctx).edit().putString(key, pkg).apply()
 }
 
 object Repo {

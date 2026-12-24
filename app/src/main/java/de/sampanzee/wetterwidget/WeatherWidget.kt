@@ -77,6 +77,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         try {
             Repo.refresh(ctx)
             WidgetUi.updateAll(ctx)
+            try { Updater.checkInBackground(ctx) } catch (e: Exception) { }
             Result.success()
         } catch (e: Exception) {
             Store.saveError(ctx, e.message ?: e.javaClass.simpleName)
@@ -184,7 +185,9 @@ object WidgetUi {
     private fun alarms(ctx: Context): PendingIntent {
         val pm = ctx.packageManager
         val show = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+        val chosen = Store.app(ctx, Store.CLOCK_APP)?.let { pm.getLaunchIntentForPackage(it) }
         val i = when {
+            chosen != null -> chosen
             pm.getLaunchIntentForPackage(SAMSUNG_CLOCK) != null -> show.setPackage(SAMSUNG_CLOCK).takeIf { it.resolveActivity(pm) != null }
                 ?: pm.getLaunchIntentForPackage(SAMSUNG_CLOCK)!!
             show.resolveActivity(pm) != null -> show
@@ -198,7 +201,9 @@ object WidgetUi {
     private const val GOOGLE_CLOCK = "com.google.android.deskclock"
 
     private fun dwd(ctx: Context): PendingIntent {
-        val i = ctx.packageManager.getLaunchIntentForPackage(DWD)
+        val pm = ctx.packageManager
+        val i = Store.app(ctx, Store.RADAR_APP)?.let { pm.getLaunchIntentForPackage(it) }
+            ?: pm.getLaunchIntentForPackage(DWD)
             ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$DWD"))
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(ctx, 2, i, FLAGS)
