@@ -4,7 +4,7 @@ Android-Widget für den Startbildschirm: Uhr, aktuelles Wetter am Standort, DWD-
 
 - Tippen auf die Uhrzeit öffnet die Wecker der Uhr-App.
 - Tippen auf das Radar öffnet die WarnWetter-App des DWD.
-- Tippen auf den Verlauf unten lädt neu.
+- Tippen auf den Rest des Widgets (Karte, Verlauf, Temperatur) öffnet die gewählte Wetter-App.
 
 ## Installieren
 

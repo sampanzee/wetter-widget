@@ -173,9 +173,12 @@ object WidgetUi {
             rv.setImageViewBitmap(R.id.chart, chart)
             if (Build.VERSION.SDK_INT >= 31) rv.setViewLayoutHeight(R.id.chart, chartDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
 
+            // Überall die Wetter-App, nur die Uhrzeit öffnet die Wecker
+            val weather = dwd(ctx)
+            rv.setOnClickPendingIntent(android.R.id.background, weather)
+            rv.setOnClickPendingIntent(R.id.radar, weather)
+            rv.setOnClickPendingIntent(R.id.chart, weather)
             rv.setOnClickPendingIntent(R.id.clock, alarms(ctx))
-            rv.setOnClickPendingIntent(R.id.radar, dwd(ctx))
-            rv.setOnClickPendingIntent(R.id.chart, refresh(ctx))
             mgr.updateAppWidget(id, rv)
         }
     }

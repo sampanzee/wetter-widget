@@ -76,7 +76,7 @@ object Chart {
 
         if (hours.size < 2) {
             text.textAlign = Paint.Align.CENTER
-            c.drawText("Noch keine Daten – tippen zum Laden", w / 2f, h / 2f, text)
+            c.drawText("Noch keine Daten", w / 2f, h / 2f, text)
             return bmp
         }
 

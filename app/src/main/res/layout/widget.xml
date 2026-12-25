@@ -57,7 +57,7 @@
         android:layout_width="match_parent"
         android:layout_height="96dp"
         android:layout_gravity="bottom"
-        android:contentDescription="Temperatur und Niederschlag der nächsten 24 Stunden, tippen zum Aktualisieren"
+        android:contentDescription="Temperatur und Niederschlag der nächsten 24 Stunden, öffnet die Wetter-App"
         android:scaleType="fitXY" />
 
     <LinearLayout
