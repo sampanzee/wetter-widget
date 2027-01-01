@@ -37,16 +37,16 @@ import kotlin.math.sinh
  * jeweils das Bild, das zur aktuellen Uhrzeit passt.
  */
 object Radar {
-    const val W = 900
-    const val H = 480
-    private const val Z = 7
+    const val W = 1200
+    const val H = 640
+    private const val Z = 8
     private const val TILE = 256.0
     private const val CX = 0.68
     private const val ESRI = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas"
 
     // Auflösung der Regen-Ebene (wird weich auf W×H hochgezogen)
-    private const val OW = 450
-    private const val OH = 240
+    private const val OW = 600
+    private const val OH = 320
 
     // RADOLAN-Gitter (polarstereografisch, 1 km), Ecke Nordwest = Pixel (0, 0)
     private const val RE = 6370.04
@@ -88,14 +88,14 @@ object Radar {
         val oldLat = meta.optDouble("lat", 999.0)
         val oldLon = meta.optDouble("lon", 999.0)
         val moved = distanceKm(lat, lon, oldLat, oldLon) > 3.0
-        val old = System.currentTimeMillis() - meta.optLong("baseAt", 0) > 60L * 86400_000L
+        val old = System.currentTimeMillis() - meta.optLong("baseAt", 0) > 60L * 86400_000L || meta.optInt("z", 0) != Z
         var bLat = oldLat
         var bLon = oldLon
         if (moved || old || !baseFile(ctx).exists()) {
             renderBase(ctx, lat, lon)
             bLat = lat
             bLon = lon
-            meta.put("lat", lat).put("lon", lon).put("baseAt", System.currentTimeMillis())
+            meta.put("lat", lat).put("lon", lon).put("baseAt", System.currentTimeMillis()).put("z", Z)
         }
         val fetched = System.currentTimeMillis()
         try {
@@ -240,13 +240,15 @@ object Radar {
         val mmh = v * 0.12
         return when {
             mmh < 0.1 -> 0
-            mmh < 0.5 -> Color.argb(190, 0x86, 0xDC, 0xEC)
-            mmh < 1.0 -> Color.argb(215, 0x4C, 0xC4, 0xDC)
-            mmh < 2.0 -> Color.argb(232, 0x46, 0xB4, 0x5E)
-            mmh < 5.0 -> Color.argb(242, 0x24, 0x92, 0x3A)
-            mmh < 10.0 -> Color.argb(246, 0xE6, 0xD0, 0x30)
-            mmh < 20.0 -> Color.argb(248, 0xEE, 0x92, 0x2E)
-            mmh < 50.0 -> Color.argb(250, 0xD8, 0x3A, 0x2E)
+            mmh < 0.2 -> Color.argb(185, 0x9C, 0xF0, 0xF6)
+            mmh < 0.5 -> Color.argb(198, 0x5E, 0xE4, 0xEF)
+            mmh < 1.0 -> Color.argb(225, 0x5E, 0xC6, 0x96)
+            mmh < 2.0 -> Color.argb(235, 0x48, 0xAA, 0x5C)
+            mmh < 5.0 -> Color.argb(242, 0x2E, 0x8C, 0x40)
+            mmh < 10.0 -> Color.argb(246, 0xA6, 0xCE, 0x3C)
+            mmh < 20.0 -> Color.argb(248, 0xEE, 0xD6, 0x36)
+            mmh < 50.0 -> Color.argb(250, 0xEE, 0x8E, 0x2E)
+            mmh < 100.0 -> Color.argb(250, 0xD8, 0x3A, 0x2E)
             else -> Color.argb(250, 0xB8, 0x3C, 0xC2)
         }
     }
@@ -298,9 +300,9 @@ object Radar {
 
         val px = (W * CX).toFloat()
         val py = (H * 0.5).toFloat()
-        c.drawCircle(px, py, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-        c.drawCircle(px, py, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 5f; color = Color.rgb(0x1B, 0x2A, 0x55)
+        c.drawCircle(px, py, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        c.drawCircle(px, py, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 6f; color = Color.rgb(0x1B, 0x2A, 0x55)
         })
 
 
@@ -436,7 +438,7 @@ object Radar {
     /** Kleine weiße Symbole, locker gestreut wie in der WarnWetter-App. */
     private fun drawSymbols(ctx: Context, c: Canvas, overlay: Bitmap, t: Long) {
         val pts = loadTypes(ctx)
-        val step = 20
+        val step = 24
         var row = 0
         var y = step / 2
         while (y < H) {
@@ -455,12 +457,15 @@ object Radar {
                     if ((h / 169) % 100 < keep) {
                         val fx = jx.toFloat()
                         val fy = jy.toFloat()
+                        c.save()
+                        c.scale(1.25f, 1.25f, fx, fy)
                         when (typeAt(pts, fx, fy, t)) {
                             SNOW -> star(c, fx, fy, a)
                             MIXED -> if ((h / 16900) % 2 == 0) star(c, fx, fy, a) else drop(c, fx, fy, a)
                             STORM -> lightning(c, fx, fy, a)
                             else -> drop(c, fx, fy, a)
                         }
+                        c.restore()
                     }
                 }
                 x += step
