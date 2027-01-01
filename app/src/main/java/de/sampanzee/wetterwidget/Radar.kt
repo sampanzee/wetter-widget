@@ -290,12 +290,10 @@ object Radar {
             ?.mapNotNull { f -> f.name.removePrefix("f_").removeSuffix(".png").toLongOrNull()?.let { it to f } }
             ?.sortedBy { it.first }.orEmpty()
         val frame = frames.lastOrNull { it.first <= now + 150_000L }?.takeIf { now - it.first < 45 * 60_000L }
+        var overlay: Bitmap? = null
         if (frame != null) {
-            BitmapFactory.decodeFile(frame.second.path)?.let {
-                c.drawBitmap(it, null, Rect(0, 0, W, H), Paint(Paint.FILTER_BITMAP_FLAG))
-                try { drawSymbols(ctx, c, it, frame.first) } catch (e: Exception) { }
-                it.recycle()
-            }
+            overlay = BitmapFactory.decodeFile(frame.second.path)
+            overlay?.let { c.drawBitmap(it, null, Rect(0, 0, W, H), Paint(Paint.FILTER_BITMAP_FLAG)) }
         }
 
         val px = (W * CX).toFloat()
@@ -311,6 +309,11 @@ object Radar {
             intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(90, 0, 0, 0), Color.argb(235, 0, 0, 0)),
             floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), fade)
+        // Symbole erst nach dem Ausblenden, damit sie kräftig bleiben
+        if (overlay != null && frame != null) {
+            try { drawSymbols(ctx, c, overlay, frame.first) } catch (e: Exception) { }
+            overlay.recycle()
+        }
         lastLabel = label(ctx, frame?.first)
         return bmp
     }
@@ -416,77 +419,85 @@ object Radar {
         }
     }
 
-    /** Kleine weiße Symbole auf den Niederschlagsflächen, ähnlich der WarnWetter-App. */
+    /** Weiße Symbole in dichtem Raster auf den Niederschlagsflächen, ähnlich der WarnWetter-App. */
     private fun drawSymbols(ctx: Context, c: Canvas, overlay: Bitmap, t: Long) {
         val pts = loadTypes(ctx)
-        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(235, 255, 255, 255); strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND
-        }
-        val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(70, 20, 40, 60); strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND
-        }
-        val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xFF, 0xE0, 0x4A) }
-        val step = 30
+        val step = 18
         var row = 0
         var y = step / 2
         while (y < H) {
-            var x = (if (row % 2 == 0) step / 2 else step) + (W * 0.16).toInt()
+            var col = 0
+            var x = if (row % 2 == 0) step / 2 else step
             while (x < W) {
-                val h = ((x * 73856093) xor (y * 19349663)) and 0x7fffffff
-                val jx = x + (h % 11) - 5
-                val jy = y + ((h / 11) % 11) - 5
-                val ox = (jx * OW / W).coerceIn(0, OW - 1)
-                val oy = (jy * OH / H).coerceIn(0, OH - 1)
-                if (Color.alpha(overlay.getPixel(ox, oy)) > 0) {
-                    when (typeAt(pts, jx.toFloat(), jy.toFloat(), t)) {
-                        SNOW -> star(c, jx.toFloat(), jy.toFloat(), 5.5f, shade, white)
-                        MIXED -> if ((h / 121) % 2 == 0) star(c, jx.toFloat(), jy.toFloat(), 5f, shade, white) else drop(c, jx.toFloat(), jy.toFloat(), white)
-                        STORM -> lightning(c, jx.toFloat(), jy.toFloat(), bolt)
-                        else -> if ((h / 121) % 3 == 0) drop(c, jx.toFloat(), jy.toFloat(), white)
+                // links weich auslaufen lassen, wie die Karte
+                val a = ((x - W * 0.22f) / (W * 0.2f)).coerceIn(0f, 1f)
+                if (a > 0.02f) {
+                    val ox = (x * OW / W).coerceIn(0, OW - 1)
+                    val oy = (y * OH / H).coerceIn(0, OH - 1)
+                    if (Color.alpha(overlay.getPixel(ox, oy)) > 0) {
+                        val fx = x.toFloat()
+                        val fy = y.toFloat()
+                        val even = (col + row) % 2 == 0
+                        when (typeAt(pts, fx, fy, t)) {
+                            SNOW -> star(c, fx, fy, a)
+                            MIXED -> if (even) star(c, fx, fy, a) else drop(c, fx, fy, a)
+                            STORM -> lightning(c, fx, fy, a)
+                            else -> if (even) drop(c, fx, fy, a)
+                        }
                     }
                 }
                 x += step
+                col++
             }
             y += step
             row++
         }
     }
 
-    private fun star(c: Canvas, x: Float, y: Float, r: Float, shade: Paint, p: Paint) {
-        for (k in 0 until 3) {
-            val a = PI / 3 * k + PI / 6
-            val dx = (cos(a) * r).toFloat()
-            val dy = (sin(a) * r).toFloat()
-            c.drawLine(x - dx, y - dy, x + dx, y + dy, shade)
-        }
-        for (k in 0 until 3) {
-            val a = PI / 3 * k + PI / 6
-            val dx = (cos(a) * r).toFloat()
-            val dy = (sin(a) * r).toFloat()
-            c.drawLine(x - dx, y - dy, x + dx, y + dy, p)
+    private fun outline(a: Float, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb((130 * a).toInt(), 15, 30, 50); strokeWidth = w; strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private fun ink(a: Float, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb((250 * a).toInt(), 255, 255, 255); strokeWidth = w; strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private fun star(c: Canvas, x: Float, y: Float, a: Float) {
+        val r = 7f
+        for (p in listOf(outline(a, 4.6f), ink(a, 2.2f))) {
+            for (k in 0 until 3) {
+                val ang = PI / 3 * k + PI / 6
+                val dx = (cos(ang) * r).toFloat()
+                val dy = (sin(ang) * r).toFloat()
+                c.drawLine(x - dx, y - dy, x + dx, y + dy, p)
+            }
         }
     }
 
-    private fun drop(c: Canvas, x: Float, y: Float, p: Paint) {
+    private fun drop(c: Canvas, x: Float, y: Float, a: Float) {
         val path = android.graphics.Path()
-        path.moveTo(x, y - 6f)
-        path.cubicTo(x + 1.5f, y - 3f, x + 4f, y, x + 4f, y + 2f)
-        path.cubicTo(x + 4f, y + 4.5f, x + 2f, y + 6f, x, y + 6f)
-        path.cubicTo(x - 2f, y + 6f, x - 4f, y + 4.5f, x - 4f, y + 2f)
-        path.cubicTo(x - 4f, y, x - 1.5f, y - 3f, x, y - 6f)
+        path.moveTo(x, y - 7.5f)
+        path.cubicTo(x + 2f, y - 4f, x + 5f, y - 0.5f, x + 5f, y + 2.5f)
+        path.cubicTo(x + 5f, y + 5.5f, x + 2.5f, y + 7.5f, x, y + 7.5f)
+        path.cubicTo(x - 2.5f, y + 7.5f, x - 5f, y + 5.5f, x - 5f, y + 2.5f)
+        path.cubicTo(x - 5f, y - 0.5f, x - 2f, y - 4f, x, y - 7.5f)
         path.close()
-        c.drawPath(path, Paint(p).apply { style = Paint.Style.FILL })
+        c.drawPath(path, outline(a, 2.6f).apply { style = Paint.Style.STROKE })
+        c.drawPath(path, ink(a, 0f).apply { style = Paint.Style.FILL })
     }
 
-    private fun lightning(c: Canvas, x: Float, y: Float, p: Paint) {
+    private fun lightning(c: Canvas, x: Float, y: Float, a: Float) {
         val path = android.graphics.Path()
-        path.moveTo(x + 2f, y - 8f)
-        path.lineTo(x - 4f, y + 1f)
-        path.lineTo(x, y + 1f)
-        path.lineTo(x - 2f, y + 8f)
-        path.lineTo(x + 5f, y - 2f)
-        path.lineTo(x + 1f, y - 2f)
+        path.moveTo(x + 2.5f, y - 9f)
+        path.lineTo(x - 5f, y + 1.5f)
+        path.lineTo(x, y + 1.5f)
+        path.lineTo(x - 2.5f, y + 9f)
+        path.lineTo(x + 6f, y - 2.5f)
+        path.lineTo(x + 1f, y - 2.5f)
         path.close()
-        c.drawPath(path, p)
+        c.drawPath(path, outline(a, 2.6f).apply { style = Paint.Style.STROKE })
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((250 * a).toInt(), 0xFF, 0xE0, 0x4A) })
     }
 }
