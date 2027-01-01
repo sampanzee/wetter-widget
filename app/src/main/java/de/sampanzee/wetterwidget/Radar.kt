@@ -103,6 +103,11 @@ object Radar {
         } catch (e: Exception) {
             fallbackFrame(ctx, bLat, bLon, fetched)
         }
+        try {
+            fetchTypes(ctx, bLat, bLon)
+        } catch (e: Exception) {
+            // ohne Niederschlagsart weiter (dann nach Temperatur)
+        }
         meta.put("fetched", fetched)
         metaFile(ctx).writeText(meta.toString())
     }
@@ -288,6 +293,7 @@ object Radar {
         if (frame != null) {
             BitmapFactory.decodeFile(frame.second.path)?.let {
                 c.drawBitmap(it, null, Rect(0, 0, W, H), Paint(Paint.FILTER_BITMAP_FLAG))
+                try { drawSymbols(ctx, c, it, frame.first) } catch (e: Exception) { }
                 it.recycle()
             }
         }
@@ -320,5 +326,167 @@ object Radar {
         val meta = try { JSONObject(metaFile(ctx).readText()) } catch (e: Exception) { JSONObject() }
         val hm = DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(t).atZone(ZONE))
         return if (t > meta.optLong("fetched", 0)) "Prognose $hm" else "Radar $hm"
+    }
+
+    // --- Niederschlagsart (Schnee, Regen, Gewitter) aus dem DWD-Modell über Open-Meteo ---
+
+    private fun typesFile(ctx: Context) = File(dir(ctx), "types.json")
+    private const val GX = 8
+    private const val GY = 5
+
+    /** Holt für ein Raster von Punkten auf dem Kartenausschnitt Wettercode und Temperatur je Stunde. */
+    private fun fetchTypes(ctx: Context, lat: Double, lon: Double) {
+        val n = TILE * (1 shl Z)
+        val (cx, cy) = world(lat, lon).let { it[0] to it[1] }
+        val left = cx - W * CX
+        val top = cy - H * 0.5
+        val xs = ArrayList<Double>()
+        val ys = ArrayList<Double>()
+        val lats = ArrayList<String>()
+        val lons = ArrayList<String>()
+        for (gy in 0 until GY) for (gx in 0 until GX) {
+            val x = W * (0.16 + 0.84 * (gx + 0.5) / GX)
+            val y = H * (gy + 0.5) / GY
+            val la = Math.toDegrees(atan(sinh(PI * (1 - 2 * (top + y) / n))))
+            val lo = (left + x) / n * 360.0 - 180.0
+            xs.add(x); ys.add(y)
+            lats.add("%.3f".format(java.util.Locale.US, la)); lons.add("%.3f".format(java.util.Locale.US, lo))
+        }
+        val url = "https://api.open-meteo.com/v1/dwd-icon?latitude=${lats.joinToString(",")}&longitude=${lons.joinToString(",")}" +
+            "&hourly=weather_code,temperature_2m&forecast_days=2&timezone=GMT&timeformat=unixtime"
+        val body = String(Net.get(url)).trim()
+        val arr = if (body.startsWith("[")) org.json.JSONArray(body) else org.json.JSONArray().put(JSONObject(body))
+        val out = JSONObject()
+        val pts = org.json.JSONArray()
+        for (i in 0 until minOf(arr.length(), xs.size)) {
+            val h = arr.getJSONObject(i).getJSONObject("hourly")
+            pts.put(JSONObject().put("x", xs[i]).put("y", ys[i])
+                .put("t", h.getJSONArray("time")).put("c", h.getJSONArray("weather_code")).put("temp", h.getJSONArray("temperature_2m")))
+        }
+        out.put("points", pts)
+        typesFile(ctx).writeText(out.toString())
+    }
+
+    private class TypePoint(val x: Float, val y: Float, val times: LongArray, val codes: IntArray, val temps: DoubleArray)
+
+    private var typesCache: Pair<Long, List<TypePoint>>? = null
+
+    private fun loadTypes(ctx: Context): List<TypePoint> {
+        val f = typesFile(ctx)
+        if (!f.exists()) return emptyList()
+        typesCache?.let { if (it.first == f.lastModified()) return it.second }
+        val pts = JSONObject(f.readText()).getJSONArray("points")
+        val list = (0 until pts.length()).map { k ->
+            val p = pts.getJSONObject(k)
+            val t = p.getJSONArray("t"); val c = p.getJSONArray("c"); val tp = p.getJSONArray("temp")
+            TypePoint(
+                p.getDouble("x").toFloat(), p.getDouble("y").toFloat(),
+                LongArray(t.length()) { t.getLong(it) * 1000L },
+                IntArray(c.length()) { if (c.isNull(it)) -1 else c.getInt(it) },
+                DoubleArray(tp.length()) { if (tp.isNull(it)) 5.0 else tp.getDouble(it) },
+            )
+        }
+        typesCache = f.lastModified() to list
+        return list
+    }
+
+    private const val RAIN = 0
+    private const val SNOW = 1
+    private const val MIXED = 2
+    private const val STORM = 3
+
+    private fun typeAt(pts: List<TypePoint>, x: Float, y: Float, t: Long): Int {
+        var best: TypePoint? = null
+        var bd = Float.MAX_VALUE
+        for (p in pts) {
+            val d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+            if (d < bd) { bd = d; best = p }
+        }
+        val p = best ?: return RAIN
+        var i = p.times.indexOfLast { it <= t }
+        if (i < 0) i = 0
+        val code = p.codes.getOrElse(i) { -1 }
+        val temp = p.temps.getOrElse(i) { 5.0 }
+        return when (code) {
+            95, 96, 99 -> STORM
+            71, 73, 75, 77, 85, 86 -> SNOW
+            56, 57, 66, 67 -> MIXED
+            51, 53, 55, 61, 63, 65, 80, 81, 82 -> if (temp <= 0.5) MIXED else RAIN
+            else -> if (temp <= 0.0) SNOW else if (temp <= 2.0) MIXED else RAIN
+        }
+    }
+
+    /** Kleine weiße Symbole auf den Niederschlagsflächen, ähnlich der WarnWetter-App. */
+    private fun drawSymbols(ctx: Context, c: Canvas, overlay: Bitmap, t: Long) {
+        val pts = loadTypes(ctx)
+        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 255, 255, 255); strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND
+        }
+        val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(70, 20, 40, 60); strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND
+        }
+        val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xFF, 0xE0, 0x4A) }
+        val step = 30
+        var row = 0
+        var y = step / 2
+        while (y < H) {
+            var x = (if (row % 2 == 0) step / 2 else step) + (W * 0.16).toInt()
+            while (x < W) {
+                val h = ((x * 73856093) xor (y * 19349663)) and 0x7fffffff
+                val jx = x + (h % 11) - 5
+                val jy = y + ((h / 11) % 11) - 5
+                val ox = (jx * OW / W).coerceIn(0, OW - 1)
+                val oy = (jy * OH / H).coerceIn(0, OH - 1)
+                if (Color.alpha(overlay.getPixel(ox, oy)) > 0) {
+                    when (typeAt(pts, jx.toFloat(), jy.toFloat(), t)) {
+                        SNOW -> star(c, jx.toFloat(), jy.toFloat(), 5.5f, shade, white)
+                        MIXED -> if ((h / 121) % 2 == 0) star(c, jx.toFloat(), jy.toFloat(), 5f, shade, white) else drop(c, jx.toFloat(), jy.toFloat(), white)
+                        STORM -> lightning(c, jx.toFloat(), jy.toFloat(), bolt)
+                        else -> if ((h / 121) % 3 == 0) drop(c, jx.toFloat(), jy.toFloat(), white)
+                    }
+                }
+                x += step
+            }
+            y += step
+            row++
+        }
+    }
+
+    private fun star(c: Canvas, x: Float, y: Float, r: Float, shade: Paint, p: Paint) {
+        for (k in 0 until 3) {
+            val a = PI / 3 * k + PI / 6
+            val dx = (cos(a) * r).toFloat()
+            val dy = (sin(a) * r).toFloat()
+            c.drawLine(x - dx, y - dy, x + dx, y + dy, shade)
+        }
+        for (k in 0 until 3) {
+            val a = PI / 3 * k + PI / 6
+            val dx = (cos(a) * r).toFloat()
+            val dy = (sin(a) * r).toFloat()
+            c.drawLine(x - dx, y - dy, x + dx, y + dy, p)
+        }
+    }
+
+    private fun drop(c: Canvas, x: Float, y: Float, p: Paint) {
+        val path = android.graphics.Path()
+        path.moveTo(x, y - 6f)
+        path.cubicTo(x + 1.5f, y - 3f, x + 4f, y, x + 4f, y + 2f)
+        path.cubicTo(x + 4f, y + 4.5f, x + 2f, y + 6f, x, y + 6f)
+        path.cubicTo(x - 2f, y + 6f, x - 4f, y + 4.5f, x - 4f, y + 2f)
+        path.cubicTo(x - 4f, y, x - 1.5f, y - 3f, x, y - 6f)
+        path.close()
+        c.drawPath(path, Paint(p).apply { style = Paint.Style.FILL })
+    }
+
+    private fun lightning(c: Canvas, x: Float, y: Float, p: Paint) {
+        val path = android.graphics.Path()
+        path.moveTo(x + 2f, y - 8f)
+        path.lineTo(x - 4f, y + 1f)
+        path.lineTo(x, y + 1f)
+        path.lineTo(x - 2f, y + 8f)
+        path.lineTo(x + 5f, y - 2f)
+        path.lineTo(x + 1f, y - 2f)
+        path.close()
+        c.drawPath(path, p)
     }
 }

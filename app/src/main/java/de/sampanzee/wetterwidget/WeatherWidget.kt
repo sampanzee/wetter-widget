@@ -185,30 +185,16 @@ object WidgetUi {
 
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
+    /** Ziel beim Antippen wird erst im Moment des Tippens bestimmt (LaunchActivity). */
     private fun alarms(ctx: Context): PendingIntent {
-        val pm = ctx.packageManager
-        val show = Intent(AlarmClock.ACTION_SHOW_ALARMS)
-        val chosen = Store.app(ctx, Store.CLOCK_APP)?.let { pm.getLaunchIntentForPackage(it) }
-        val i = when {
-            chosen != null -> chosen
-            pm.getLaunchIntentForPackage(SAMSUNG_CLOCK) != null -> show.setPackage(SAMSUNG_CLOCK).takeIf { it.resolveActivity(pm) != null }
-                ?: pm.getLaunchIntentForPackage(SAMSUNG_CLOCK)!!
-            show.resolveActivity(pm) != null -> show
-            else -> pm.getLaunchIntentForPackage(GOOGLE_CLOCK) ?: show
-        }
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = Intent(ctx, LaunchActivity::class.java).putExtra(LaunchActivity.TARGET, LaunchActivity.CLOCK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(ctx, 1, i, FLAGS)
     }
 
-    private const val SAMSUNG_CLOCK = "com.sec.android.app.clockpackage"
-    private const val GOOGLE_CLOCK = "com.google.android.deskclock"
-
     private fun dwd(ctx: Context): PendingIntent {
-        val pm = ctx.packageManager
-        val i = Store.app(ctx, Store.RADAR_APP)?.let { pm.getLaunchIntentForPackage(it) }
-            ?: pm.getLaunchIntentForPackage(DWD)
-            ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$DWD"))
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = Intent(ctx, LaunchActivity::class.java).putExtra(LaunchActivity.TARGET, LaunchActivity.WEATHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(ctx, 2, i, FLAGS)
     }
 
