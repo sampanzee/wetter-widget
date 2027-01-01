@@ -356,7 +356,7 @@ object Radar {
             lats.add("%.3f".format(java.util.Locale.US, la)); lons.add("%.3f".format(java.util.Locale.US, lo))
         }
         val url = "https://api.open-meteo.com/v1/dwd-icon?latitude=${lats.joinToString(",")}&longitude=${lons.joinToString(",")}" +
-            "&hourly=weather_code,temperature_2m&forecast_days=2&timezone=GMT&timeformat=unixtime"
+            "&hourly=weather_code,temperature_2m,precipitation,snowfall&forecast_days=2&timezone=GMT&timeformat=unixtime"
         val body = String(Net.get(url)).trim()
         val arr = if (body.startsWith("[")) org.json.JSONArray(body) else org.json.JSONArray().put(JSONObject(body))
         val out = JSONObject()
@@ -364,13 +364,14 @@ object Radar {
         for (i in 0 until minOf(arr.length(), xs.size)) {
             val h = arr.getJSONObject(i).getJSONObject("hourly")
             pts.put(JSONObject().put("x", xs[i]).put("y", ys[i])
-                .put("t", h.getJSONArray("time")).put("c", h.getJSONArray("weather_code")).put("temp", h.getJSONArray("temperature_2m")))
+                .put("t", h.getJSONArray("time")).put("c", h.getJSONArray("weather_code")).put("temp", h.getJSONArray("temperature_2m"))
+                .put("p", h.optJSONArray("precipitation") ?: org.json.JSONArray()).put("s", h.optJSONArray("snowfall") ?: org.json.JSONArray()))
         }
         out.put("points", pts)
         typesFile(ctx).writeText(out.toString())
     }
 
-    private class TypePoint(val x: Float, val y: Float, val times: LongArray, val codes: IntArray, val temps: DoubleArray)
+    private class TypePoint(val x: Float, val y: Float, val times: LongArray, val codes: IntArray, val temps: DoubleArray, val precip: DoubleArray, val snow: DoubleArray)
 
     private var typesCache: Pair<Long, List<TypePoint>>? = null
 
@@ -382,11 +383,14 @@ object Radar {
         val list = (0 until pts.length()).map { k ->
             val p = pts.getJSONObject(k)
             val t = p.getJSONArray("t"); val c = p.getJSONArray("c"); val tp = p.getJSONArray("temp")
+            val pr = p.optJSONArray("p") ?: org.json.JSONArray(); val sn = p.optJSONArray("s") ?: org.json.JSONArray()
             TypePoint(
                 p.getDouble("x").toFloat(), p.getDouble("y").toFloat(),
                 LongArray(t.length()) { t.getLong(it) * 1000L },
                 IntArray(c.length()) { if (c.isNull(it)) -1 else c.getInt(it) },
                 DoubleArray(tp.length()) { if (tp.isNull(it)) 5.0 else tp.getDouble(it) },
+                DoubleArray(pr.length()) { if (pr.isNull(it)) 0.0 else pr.getDouble(it) },
+                DoubleArray(sn.length()) { if (sn.isNull(it)) 0.0 else sn.getDouble(it) },
             )
         }
         typesCache = f.lastModified() to list
@@ -410,63 +414,75 @@ object Radar {
         if (i < 0) i = 0
         val code = p.codes.getOrElse(i) { -1 }
         val temp = p.temps.getOrElse(i) { 5.0 }
+        if (code == 95 || code == 96 || code == 99) return STORM
+        // Anteil Schnee am Modell-Niederschlag: Schneehöhe in cm / 7 * 10 = Wasser in mm
+        val pr = p.precip.getOrElse(i) { 0.0 }
+        val sn = p.snow.getOrElse(i) { 0.0 } * 10.0 / 7.0
+        if (pr > 0.05) {
+            val share = (sn / pr).coerceIn(0.0, 1.0)
+            return when {
+                share >= 0.6 -> SNOW
+                share >= 0.2 -> MIXED
+                else -> if (temp <= 0.5) MIXED else RAIN
+            }
+        }
         return when (code) {
-            95, 96, 99 -> STORM
             71, 73, 75, 77, 85, 86 -> SNOW
             56, 57, 66, 67 -> MIXED
-            51, 53, 55, 61, 63, 65, 80, 81, 82 -> if (temp <= 0.5) MIXED else RAIN
-            else -> if (temp <= 0.0) SNOW else if (temp <= 2.0) MIXED else RAIN
+            else -> if (temp <= 1.0) SNOW else if (temp <= 3.0) MIXED else RAIN
         }
     }
 
-    /** Weiße Symbole in dichtem Raster auf den Niederschlagsflächen, ähnlich der WarnWetter-App. */
+    /** Kleine weiße Symbole, locker gestreut wie in der WarnWetter-App. */
     private fun drawSymbols(ctx: Context, c: Canvas, overlay: Bitmap, t: Long) {
         val pts = loadTypes(ctx)
-        val step = 18
+        val step = 20
         var row = 0
         var y = step / 2
         while (y < H) {
-            var col = 0
             var x = if (row % 2 == 0) step / 2 else step
             while (x < W) {
-                // links weich auslaufen lassen, wie die Karte
-                val a = ((x - W * 0.22f) / (W * 0.2f)).coerceIn(0f, 1f)
+                val h = ((x * 73856093) xor (y * 19349663)) and 0x7fffffff
+                val jx = x + (h % 13) - 6
+                val jy = y + ((h / 13) % 13) - 6
+                val a = ((jx - W * 0.22f) / (W * 0.2f)).coerceIn(0f, 1f)
                 if (a > 0.02f) {
-                    val ox = (x * OW / W).coerceIn(0, OW - 1)
-                    val oy = (y * OH / H).coerceIn(0, OH - 1)
-                    if (Color.alpha(overlay.getPixel(ox, oy)) > 0) {
-                        val fx = x.toFloat()
-                        val fy = y.toFloat()
-                        val even = (col + row) % 2 == 0
+                    val ox = (jx * OW / W).coerceIn(0, OW - 1)
+                    val oy = (jy * OH / H).coerceIn(0, OH - 1)
+                    val alpha = Color.alpha(overlay.getPixel(ox, oy))
+                    // leichter Niederschlag (blasses Cyan) nur vereinzelt, stärkerer dichter
+                    val keep = if (alpha == 0) 0 else if (alpha < 200) 35 else 75
+                    if ((h / 169) % 100 < keep) {
+                        val fx = jx.toFloat()
+                        val fy = jy.toFloat()
                         when (typeAt(pts, fx, fy, t)) {
                             SNOW -> star(c, fx, fy, a)
-                            MIXED -> if (even) star(c, fx, fy, a) else drop(c, fx, fy, a)
+                            MIXED -> if ((h / 16900) % 2 == 0) star(c, fx, fy, a) else drop(c, fx, fy, a)
                             STORM -> lightning(c, fx, fy, a)
-                            else -> if (even) drop(c, fx, fy, a)
+                            else -> drop(c, fx, fy, a)
                         }
                     }
                 }
                 x += step
-                col++
             }
             y += step
             row++
         }
     }
 
-    private fun outline(a: Float, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb((130 * a).toInt(), 15, 30, 50); strokeWidth = w; strokeCap = Paint.Cap.ROUND
+    private fun shadow(a: Float, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb((55 * a).toInt(), 15, 30, 50); strokeWidth = w; strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private fun ink(a: Float, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb((250 * a).toInt(), 255, 255, 255); strokeWidth = w; strokeCap = Paint.Cap.ROUND
+        color = Color.argb((245 * a).toInt(), 255, 255, 255); strokeWidth = w; strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private fun star(c: Canvas, x: Float, y: Float, a: Float) {
-        val r = 7f
-        for (p in listOf(outline(a, 4.6f), ink(a, 2.2f))) {
+        val r = 4.6f
+        for (p in listOf(shadow(a, 3.2f), ink(a, 1.7f))) {
             for (k in 0 until 3) {
                 val ang = PI / 3 * k + PI / 6
                 val dx = (cos(ang) * r).toFloat()
@@ -478,13 +494,13 @@ object Radar {
 
     private fun drop(c: Canvas, x: Float, y: Float, a: Float) {
         val path = android.graphics.Path()
-        path.moveTo(x, y - 7.5f)
-        path.cubicTo(x + 2f, y - 4f, x + 5f, y - 0.5f, x + 5f, y + 2.5f)
-        path.cubicTo(x + 5f, y + 5.5f, x + 2.5f, y + 7.5f, x, y + 7.5f)
-        path.cubicTo(x - 2.5f, y + 7.5f, x - 5f, y + 5.5f, x - 5f, y + 2.5f)
-        path.cubicTo(x - 5f, y - 0.5f, x - 2f, y - 4f, x, y - 7.5f)
+        path.moveTo(x, y - 5f)
+        path.cubicTo(x + 1.3f, y - 2.7f, x + 3.3f, y - 0.3f, x + 3.3f, y + 1.7f)
+        path.cubicTo(x + 3.3f, y + 3.7f, x + 1.7f, y + 5f, x, y + 5f)
+        path.cubicTo(x - 1.7f, y + 5f, x - 3.3f, y + 3.7f, x - 3.3f, y + 1.7f)
+        path.cubicTo(x - 3.3f, y - 0.3f, x - 1.3f, y - 2.7f, x, y - 5f)
         path.close()
-        c.drawPath(path, outline(a, 2.6f).apply { style = Paint.Style.STROKE })
+        c.drawPath(path, shadow(a, 1.6f).apply { style = Paint.Style.STROKE })
         c.drawPath(path, ink(a, 0f).apply { style = Paint.Style.FILL })
     }
 
@@ -497,7 +513,7 @@ object Radar {
         path.lineTo(x + 6f, y - 2.5f)
         path.lineTo(x + 1f, y - 2.5f)
         path.close()
-        c.drawPath(path, outline(a, 2.6f).apply { style = Paint.Style.STROKE })
+        c.drawPath(path, shadow(a, 1.6f).apply { style = Paint.Style.STROKE })
         c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((250 * a).toInt(), 0xFF, 0xE0, 0x4A) })
     }
 }
