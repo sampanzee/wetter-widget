@@ -88,14 +88,14 @@ object Radar {
         val oldLat = meta.optDouble("lat", 999.0)
         val oldLon = meta.optDouble("lon", 999.0)
         val moved = distanceKm(lat, lon, oldLat, oldLon) > 3.0
-        val old = System.currentTimeMillis() - meta.optLong("baseAt", 0) > 60L * 86400_000L || meta.optInt("z", 0) != Z
+        val old = System.currentTimeMillis() - meta.optLong("baseAt", 0) > 60L * 86400_000L || meta.optInt("z", 0) != Z || meta.optInt("v", 0) != 2
         var bLat = oldLat
         var bLon = oldLon
         if (moved || old || !baseFile(ctx).exists()) {
             renderBase(ctx, lat, lon)
             bLat = lat
             bLon = lon
-            meta.put("lat", lat).put("lon", lon).put("baseAt", System.currentTimeMillis()).put("z", Z)
+            meta.put("lat", lat).put("lon", lon).put("baseAt", System.currentTimeMillis()).put("z", Z).put("v", 2)
         }
         val fetched = System.currentTimeMillis()
         try {
@@ -128,7 +128,10 @@ object Radar {
         c.drawColor(Color.rgb(0xEE, 0xF0, 0xEA))
         val tiles = 1 shl Z
         var loaded = 0
-        for (name in listOf("World_Light_Gray_Base", "World_Light_Gray_Reference")) {
+        // Eigene Ortsnamen (größer, nur Städte); klappt das nicht, Esri-Beschriftung als Ersatz
+        val ownLabels = try { fetchLabels(ctx, left, top); true } catch (e: Exception) { labelsFile(ctx).delete(); false }
+        val layers = if (ownLabels) listOf("World_Light_Gray_Base") else listOf("World_Light_Gray_Base", "World_Light_Gray_Reference")
+        for (name in layers) {
             for (tx in floor(left / TILE).toInt()..floor((left + W) / TILE).toInt()) {
                 for (ty in floor(top / TILE).toInt()..floor((top + H) / TILE).toInt()) {
                     if (ty < 0 || ty >= tiles) continue
@@ -316,6 +319,7 @@ object Radar {
             try { drawSymbols(ctx, c, overlay, frame.first) } catch (e: Exception) { }
             overlay.recycle()
         }
+        try { drawLabels(ctx, c) } catch (e: Exception) { }
         lastLabel = label(ctx, frame?.first)
         return bmp
     }
@@ -520,5 +524,78 @@ object Radar {
         path.close()
         c.drawPath(path, shadow(a, 1.6f).apply { style = Paint.Style.STROKE })
         c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((250 * a).toInt(), 0xFF, 0xE0, 0x4A) })
+    }
+
+    // --- Ortsnamen aus OpenStreetMap (Overpass), nur größere Städte ---
+
+    private fun labelsFile(ctx: Context) = File(dir(ctx), "labels.json")
+
+    private fun fetchLabels(ctx: Context, left: Double, top: Double) {
+        val n = TILE * (1 shl Z)
+        fun lat(py: Double) = Math.toDegrees(atan(sinh(PI * (1 - 2 * py / n))))
+        fun lon(px: Double) = px / n * 360.0 - 180.0
+        val s = lat(top + H); val nn = lat(top); val w = lon(left); val e = lon(left + W)
+        val q = "[out:json][timeout:25];node[\"place\"~\"^(city|town)$\"]" +
+            "(%.4f,%.4f,%.4f,%.4f);out body;".format(java.util.Locale.US, s, w, nn, e)
+        val url = "https://overpass-api.de/api/interpreter?data=" + java.net.URLEncoder.encode(q, "UTF-8")
+        val els = JSONObject(String(Net.get(url))).getJSONArray("elements")
+        class Place(val name: String, val x: Float, val y: Float, val pop: Int, val city: Boolean)
+        val places = ArrayList<Place>()
+        for (i in 0 until els.length()) {
+            val el = els.getJSONObject(i)
+            val tags = el.optJSONObject("tags") ?: continue
+            val name = tags.optString("name:de").ifEmpty { tags.optString("name") }
+            if (name.isEmpty()) continue
+            val pop = tags.optString("population").filter { it.isDigit() }.toIntOrNull() ?: 0
+            val city = tags.optString("place") == "city"
+            if (!city && pop < 30000) continue
+            val wx = world(el.getDouble("lat"), el.getDouble("lon"))
+            places.add(Place(name, (wx[0] - left).toFloat(), (wx[1] - top).toFloat(), if (city && pop == 0) 100000 else pop, city || pop >= 100000))
+        }
+        places.sortByDescending { it.pop }
+        val arr = org.json.JSONArray()
+        for (p in places) arr.put(JSONObject().put("name", p.name).put("x", p.x).put("y", p.y).put("big", p.city))
+        labelsFile(ctx).writeText(arr.toString())
+    }
+
+    /** Zeichnet die Ortsnamen, größere Städte zuerst, ohne Überlappung. */
+    private fun drawLabels(ctx: Context, c: Canvas) {
+        val f = labelsFile(ctx)
+        if (!f.exists()) return
+        val arr = org.json.JSONArray(f.readText())
+        val taken = ArrayList<android.graphics.RectF>()
+        // Bereich um den eigenen Standort freihalten
+        val mx = (W * CX).toFloat(); val my = (H * 0.5).toFloat()
+        taken.add(android.graphics.RectF(mx - 18f, my - 18f, mx + 18f, my + 18f))
+        val ink = Color.rgb(0x26, 0x2E, 0x42)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val x = o.getDouble("x").toFloat(); val y = o.getDouble("y").toFloat()
+            if (x < 0 || x > W || y < 0 || y > H) continue
+            val big = o.getBoolean("big")
+            val a = ((x - W * 0.18f) / (W * 0.22f)).coerceIn(0f, 1f)
+            if (a < 0.05f) continue
+            val size = if (big) 31f else 25f
+            val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size; color = ink; alpha = (255 * a).toInt()
+                typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, if (big) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            }
+            val halo = Paint(text).apply {
+                style = Paint.Style.STROKE; strokeWidth = 6f; strokeJoin = Paint.Join.ROUND
+                color = Color.WHITE; alpha = (215 * a).toInt()
+            }
+            val name = o.getString("name")
+            val tw = text.measureText(name)
+            val toLeft = x + 9f + tw > W - 6f
+            val tx = if (toLeft) x - 9f - tw else x + 9f
+            val base = y + size * 0.35f
+            val r = android.graphics.RectF(minOf(tx, x - 6f) - 3f, base - size, maxOf(tx + tw, x + 6f) + 3f, base + size * 0.3f)
+            if (taken.any { android.graphics.RectF.intersects(it, r) }) continue
+            taken.add(r)
+            c.drawCircle(x, y, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = (215 * a).toInt() })
+            c.drawCircle(x, y, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; alpha = (255 * a).toInt() })
+            c.drawText(name, tx, base, halo)
+            c.drawText(name, tx, base, text)
+        }
     }
 }
